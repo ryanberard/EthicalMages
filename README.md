@@ -14,7 +14,7 @@ Type `/em` in game to open the window.
 
 ## Install
 
-- **CurseForge:** search for Ethical Mages in the CurseForge app.
+- **CurseForge:** [curseforge.com/wow/addons/ethical-mages](https://www.curseforge.com/wow/addons/ethical-mages), or search for Ethical Mages in the CurseForge app.
 - **WowUp:** Get Addons, then Install from URL, and paste `https://github.com/ryanberard/EthicalMages`.
   WowUp then updates it from the releases on this page.
 - **By hand:** download `EthicalMages-<version>.zip` from
