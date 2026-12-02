@@ -10,7 +10,8 @@ local DIVIDER_H = 11    -- the Selling tabs' "not on a list" line
 local W, H = 840, 580   -- 840 wide so seven bottom tabs fit (1.2)
 
 local frame, rows, tabs, inputs = nil, {}, {}, {}
-local TAB_ORDER = { "WATER", "PORT", "W", "B", "NEAR", "LOG", "SET" }
+-- 1.3: the change history ("LOG") is no tab of its own; Settings > History opens it
+local TAB_ORDER = { "WATER", "PORT", "W", "B", "NEAR", "TOP", "SET" }
 local MARKET = { WATER = "water", PORT = "portal" }   -- marketplace tabs and the kind each one shows
 local state = { tab = "WATER", offset = 0, search = "", data = {} }
 
@@ -121,7 +122,7 @@ local function BuildData()
         state.data = EM.NearbyList()
     elseif MARKET[t] then
         state.data = EM.MarketList(MARKET[t])
-    elseif t == "SET" then
+    elseif t == "SET" or t == "TOP" then
         state.data = {}
     else
         local log, out = EM.Store().log, {}
@@ -146,6 +147,8 @@ local function ShowRowTip(row)
         if d.listed then
             GameTooltip:AddLine(EM.RichLabel(e, 14))
             if e.st then GameTooltip:AddLine(EM.StarText(14) .. " Gold star: a guild favourite", C.gold[1], C.gold[2], C.gold[3]) end
+            local tl = EM.TradeLine(e.n)
+            if tl then GameTooltip:AddLine(tl, C.gold[1], C.gold[2], C.gold[3]) end
         else
             GameTooltip:AddLine("Not on either list yet.", C.grey[1], C.grey[2], C.grey[3])
         end
@@ -175,6 +178,8 @@ local function ShowRowTip(row)
         GameTooltip:AddLine(EM.RichLabel(e, 14))
         if e.st and e.l == "W" then GameTooltip:AddLine(EM.StarText(14) .. " Gold star: a guild favourite", C.gold[1], C.gold[2], C.gold[3]) end
         if e.t and e.t ~= "" then GameTooltip:AddLine('"' .. e.t .. '"', 1, 1, 1, true) end
+        local tl = EM.TradeLine(e.n)
+        if tl then GameTooltip:AddLine(tl, C.gold[1], C.gold[2], C.gold[3]) end
         if d.near then
             GameTooltip:AddLine((d.via == "who" and "Found by /who " or "Seen ") .. (d.zone and ("in " .. d.zone .. ", ") or "") .. EM.Ago(d.near) .. ".", 1, 1, 1)
         end
@@ -213,9 +218,15 @@ local function PricesFor(d)
     return AdPrice(rec.water) or (cur and cur.p) or "", AdPrice(rec.portal) or (cur and cur.pp) or "", cur
 end
 
+-- 1.3: a mage saved to Avoid from an advert gets the advert itself as the note (where, when, what they
+-- asked), so Avoid notes stay factual by themselves. A note someone typed is never replaced.
+local function AutoNote(t) return t == "" or t:find("^Seen advertising in ") ~= nil end
+
 local function SaveFromAdvert(d, list)
     local water, portal, cur = PricesFor(d)
+    local avoid = list == "B" or (cur and cur.l == "B") or EM.ListForPrices(water, portal) == "B"
     local note = cur and cur.t or ("Seen advertising in " .. ((d.ad and d.ad.chan) or "chat") .. ".")
+    if avoid and AutoNote(note) then note = EM.AdvertNote(d.ad) or note end
     local e, err, ruled = EM.Set(d.e.n, list, water, note, portal, nil)
     if e and PlaySound then pcall(PlaySound, 856) end
     EM.Print(e and EM.SavedText(e, ruled) or err)
@@ -223,7 +234,7 @@ end
 
 local function EditFromAdvert(d)
     local water, portal = PricesFor(d)
-    EM.OpenEditor(d.e.n, EM.ListForPrices(water, portal) or "W", { price = water, portal = portal })
+    EM.OpenEditor(d.e.n, EM.ListForPrices(water, portal) or "W", { price = water, portal = portal, quote = EM.AdvertNote(d.ad) })
 end
 
 local function AdvertMenu(owner, d)
@@ -508,6 +519,7 @@ local function SetEmpty(msg)
 end
 
 local function SelectTabVisual(t)
+    if t == "LOG" then t = "SET" end   -- the history belongs to Settings
     for i, key in ipairs(TAB_ORDER) do
         local tab = tabs[key]
         if frame.realTabs then
@@ -525,12 +537,12 @@ local function Refresh()
     BuildData()
     local t = state.tab
     local w, b = EM.Counts()
-    tabs.W:SetText("Ethical (" .. w .. ")")
-    tabs.B:SetText("Avoid (" .. b .. ")")
+    tabs.W:SetText("|c" .. EM.HEX.W .. "Ethical (" .. w .. ")|r")          -- green, like the list (1.3)
+    tabs.B:SetText("|c" .. EM.HEX.B .. "Avoid (" .. b .. ")|r")            -- red
     local _, we, wu = EM.MarketList("water")
     local _, pe, pu = EM.MarketList("portal")
-    tabs.WATER:SetText("Selling Water (" .. (we + wu) .. ")")
-    tabs.PORT:SetText("Selling Portals (" .. (pe + pu) .. ")")
+    tabs.WATER:SetText(EM.IconText(EM.ICON.W, 14) .. " Selling Water (" .. (we + wu) .. ")")   -- Conjured Crystal Water
+    tabs.PORT:SetText(EM.IconText(EM.ICON.portal, 14) .. " Selling Portals (" .. (pe + pu) .. ")")
     if frame.realTabs then
         for _, key in ipairs(TAB_ORDER) do pcall(PanelTemplates_TabResize, tabs[key], 0) end
     end
@@ -542,23 +554,37 @@ local function Refresh()
     if EM.GuildName() then frame.guild:SetText("<" .. guild .. ">")
     elseif IsInGuild() then frame.guild:SetText("<Guild loading...>")
     else frame.guild:SetText("No guild") end
+    -- 1.3: guildies with the addon, beside the guild name
+    if EM.GuildName() then
+        local total, online = EM.AddonUsers()
+        frame.users:SetText(EM.IconText(EM.ICON.addon, 14) .. " |cffffffff" .. total .. "|r with the addon, |cff1eff00" ..
+            online .. " online|r")
+        frame.usersHit:SetWidth(frame.users:GetStringWidth() + 4)
+        frame.users:Show(); frame.usersHit:Show()
+    else
+        frame.users:Hide(); frame.usersHit:Hide()
+    end
     frame.status:SetText(sync)
 
     local isList = t == "W" or t == "B"
     local isSet = t == "SET"
+    local isTop = t == "TOP"           -- 1.3: the Scores tab is a page of its own, like Settings
+    local isPage = isSet or isTop
     frame.search:SetShown(isList)
     frame.form:SetShown(isList)
     frame.ruleText:SetText(EM.IconText(EM.ICON.W) .. " |cff1eff00Ethical|r: water " .. EM.WATER_LIMIT .. ", portals " ..
         EM.PORTAL_LIMIT .. "    " .. EM.IconText(EM.ICON.B) .. " Higher: |cffff3333Avoid|r")
     frame.settings:SetShown(not isList and not isSet)
-    frame.orgText:SetShown(t == "NEAR" or MARKET[t] ~= nil)
+    frame.orgText:SetShown(t == "NEAR" or isTop or MARKET[t] ~= nil)
     -- the Settings tab swaps the list for its own page, and the credit sits under it
     frame.page:SetShown(isSet)
     frame.credit:SetShown(isSet)
-    frame.listRef:SetShown(not isSet)
-    frame.rule:SetShown(not isSet)
-    for _, h in ipairs({ frame.h1, frame.h2, frame.h3, frame.h4 }) do h:SetShown(not isSet) end
+    frame.board:SetShown(isTop)
+    frame.listRef:SetShown(not isPage)
+    frame.rule:SetShown(not isPage)
+    for _, h in ipairs({ frame.h1, frame.h2, frame.h3, frame.h4 }) do h:SetShown(not isPage) end
     if isSet then EM.RefreshSettings() end
+    if isTop then EM.RefreshBoard() end
 
     frame.h3:ClearAllPoints()
     frame.h3:SetPoint("BOTTOMLEFT", frame.listRef, "TOPLEFT", t == "LOG" and 270 or NOTE_X, 6)
@@ -574,6 +600,7 @@ local function Refresh()
         frame.h3:SetText(t == "W" and "Status and note" or "Note")
     end
     frame.refreshBtn:SetShown(MARKET[t] ~= nil)
+    frame.backBtn:SetShown(t == "LOG")
 
     local mage = MageColor()
     for i = 1, ROWS do
@@ -602,7 +629,7 @@ local function Refresh()
                 elseif d.listed then r.icon:SetTexture(EM.ICON.W)
                 else r.icon:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark") end
                 r.icon:Show()
-                r.c1:SetText(e.n)
+                r.c1:SetText(e.n .. (d.listed and EM.MedalText(e.n, 14) or ""))
                 local nc = (d.listed or d.free) and mage or C.grey
                 r.c1:SetTextColor(nc[1], nc[2], nc[3])
                 local over = EM.AdOverLimit(kind, ad.cp, ad.q)
@@ -627,7 +654,7 @@ local function Refresh()
                     local wp = kind == "water" and EM.AdPriceInput(ad.cp) or ""
                     if wp ~= "" and ad.q and type(ad.cp) == "number" then wp = wp .. " for " .. ad.q end
                     local pp = kind == "portal" and EM.AdPriceInput(ad.cp) or ""
-                    EM.OpenEditor(e.n, EM.ListForPrices(wp, pp) or "W", { price = wp, portal = pp })
+                    EM.OpenEditor(e.n, EM.ListForPrices(wp, pp) or "W", { price = wp, portal = pp, quote = EM.AdvertNote(ad) })
                 end)
                 LayoutNote(r)
             elseif t == "LOG" then
@@ -652,7 +679,7 @@ local function Refresh()
                     r.star.tex:SetDesaturated(not e.st)
                     r.star.tex:SetAlpha(e.st and 1 or 0.35)
                     r.star:Show()
-                    r.c1:SetText(e.n)
+                    r.c1:SetText(e.n .. EM.MedalText(e.n, 14))
                 else
                     r.star:Hide()
                     r.icon:SetTexture(EM.ICON[e.l]); r.icon:Show()
@@ -674,6 +701,11 @@ local function Refresh()
                     if st == "online" then parts[1] = "|cff1eff00Online|r" end
                     if wh and time() - wh.at <= EM.WHERE_FOR then
                         parts[#parts + 1] = "in |cffffffff" .. wh.zone .. "|r " .. EM.Ago(wh.at)
+                    end
+                    local trades = EM.TradeCount(e.n)
+                    if trades > 0 then
+                        parts[#parts + 1] = (EM.TradeRank(e.n) and "|cffffd100" or "|cffffffff") .. trades ..
+                            (trades == 1 and " trade" or " trades") .. "|r"
                     end
                     local status = table.concat(parts, ", ")
                     local note = e.t or ""
@@ -721,7 +753,7 @@ local function Refresh()
 
     -- the scroll bar: thumb size = the share of rows on screen, position = how far down we are
     local total, max = #state.data, math.max(0, #state.data - ROWS)
-    if isSet or max == 0 then
+    if isPage or max == 0 then
         frame.bar:Hide()
     else
         frame.bar:Show()
@@ -750,11 +782,16 @@ local function Refresh()
         end
         local where = #chans == 0 and "chat (every channel is turned off in Settings)"
             or (#chans == 1 and chans[1]) or (table.concat(chans, ", ", 1, #chans - 1) .. " or " .. chans[#chans])
-        frame.orgText:SetText("Mages advertising " .. what .. " in " .. where .. " in the last " ..
+        frame.orgText:SetText(EM.GoingRateText(MARKET[t]) .. "\n" .. "Mages advertising " .. what .. " in " .. where .. " in the last " ..
             mins .. " minutes. Ethical mages come first; mages below the line aren't on a list yet (check their price, then click Add). Avoid mages are never shown. A red price is over the price limit (" ..
             EM.LIMIT_TEXT .. "). Click a name to target them.")
         SetEmpty(#state.data == 0 and ("No one has advertised " .. what .. " in the last " .. mins ..
             " minutes.\nAdverts show up here when you see them in chat.") or nil)
+    elseif isTop then
+        frame.orgText:SetText("Every finished trade with a mage counts: they gave you water, or you paid for a portal or a tip. " ..
+            "Gold spent counts only what was paid to mages on Ethical at the time. Each guildie counts their own trades and " ..
+            "shares them with the guild (on 1.3 or newer). The top three mages get a gold, silver or copper coin by their name.")
+        SetEmpty(nil)
     elseif isSet then
         SetEmpty(nil)
     elseif #state.data == 0 then
@@ -779,11 +816,18 @@ local function FormMsg(text, bad)
 end
 
 local function Save(list)
-    local e, err, ruled = EM.Set(inputs.name:GetText(), list, inputs.price:GetText(), inputs.note:GetText(),
+    local note = inputs.note:GetText()
+    local q = state.quote
+    if q and note == "" and EM.Id(EM.PlayerKey(inputs.name:GetText())) == q.id
+        and (list == "B" or EM.ListForPrices(inputs.price:GetText(), inputs.portal:GetText()) == "B") then
+        note = q.text
+    end
+    local e, err, ruled = EM.Set(inputs.name:GetText(), list, inputs.price:GetText(), note,
         inputs.portal:GetText(), frame.starCheck:GetChecked() and true or false)
     if not e then FormMsg(err, true); return end
     PlaySound(SOUNDKIT and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON or 856)
     FormMsg(EM.SavedText(e, ruled))
+    state.quote = nil
     for _, i in pairs(inputs) do i:SetText(""); i:ClearFocus() end
     frame.starCheck:SetChecked(false)
     state.tab = e.l
@@ -832,7 +876,7 @@ local function BuildTabs()
     local prev
     for i, key in ipairs(TAB_ORDER) do
         local label = ({ W = "Ethical", B = "Avoid", WATER = "Selling Water", PORT = "Selling Portals",
-            NEAR = "Seen Nearby", LOG = "Changes", SET = "Settings" })[key]
+            NEAR = "Seen Nearby", TOP = "Scores", LOG = "Changes", SET = "Settings" })[key]
         local ok, tab = pcall(CreateFrame, "Button", "EthicalMagesFrameTab" .. i, frame, "PanelTabButtonTemplate")
         if not ok or not tab then
             tab = Button(frame, label, 110, 24)
@@ -884,6 +928,25 @@ local function Build()
     -- the strip under the title, beside the portrait: guild and sync on the left, search on the right
     frame.guild = Text(frame, "GameFontNormal", C.W)
     frame.guild:SetPoint("TOPLEFT", 66, -32)
+    frame.users = Text(frame, "GameFontHighlightSmall", C.grey)
+    frame.users:SetPoint("LEFT", frame.guild, "RIGHT", 10, 0)
+    -- hover: who's online with it
+    frame.usersHit = CreateFrame("Frame", nil, frame)
+    frame.usersHit:SetPoint("LEFT", frame.users, "LEFT", -2, 0)
+    frame.usersHit:SetHeight(18)
+    frame.usersHit:EnableMouse(true)
+    frame.usersHit:SetScript("OnEnter", function(self)
+        local total, online, names = EM.AddonUsers()
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:AddLine("Guildies with Ethical Mages", 1, 1, 1)
+        GameTooltip:AddLine(total .. " heard from in the last " .. EM.USERS_DAYS .. " days, " .. online .. " online now.", C.grey[1], C.grey[2], C.grey[3], true)
+        for i, n in ipairs(names) do
+            if i > 25 then GameTooltip:AddLine("and " .. (#names - 25) .. " more", C.grey[1], C.grey[2], C.grey[3]); break end
+            GameTooltip:AddLine(n, C.W[1], C.W[2], C.W[3])
+        end
+        GameTooltip:Show()
+    end)
+    frame.usersHit:SetScript("OnLeave", function() GameTooltip:Hide() end)
     frame.status = Text(frame, "GameFontHighlightSmall", C.grey)
     frame.status:SetPoint("TOPLEFT", 66, -48)
     frame.status:SetWidth(250)
@@ -907,6 +970,10 @@ local function Build()
         GameTooltip:Show()
     end)
     frame.refreshBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    -- the history's way back to Settings (1.3), in the same spot
+    frame.backBtn = Button(frame, "Back to Settings", 130, 22, function() SelectTab("SET") end)
+    frame.backBtn:SetPoint("TOPRIGHT", -14, -34)
+    frame.backBtn:Hide()
     frame.search:HookScript("OnTextChanged", function(self)
         state.search, state.offset = self:GetText() or "", 0
         Refresh()
@@ -1024,6 +1091,7 @@ local function Build()
     frame.orgText:SetWordWrap(true)
 
     EM.BuildSettingsPage(frame, holder)
+    EM.BuildBoardPage(frame, holder)
 
     BuildTabs()
     frame:Hide()
@@ -1040,15 +1108,20 @@ end
 
 --- Open the form for a name, filled in from its entry when there is one. fill: { price = "...",
 --- portal = "..." } to start from other prices (the trade prompt's Edit First, the marketplace's Add).
+--- fill.quote: the advert as a note, used if the name is saved to Avoid with the note left empty (1.3).
 function EM.OpenEditor(name, list, fill)
     if not frame then Build() end
+    local qid = EM.Id(EM.PlayerKey(name))
+    state.quote = (fill and fill.quote and qid) and { id = qid, text = fill.quote } or nil
     state.tab, state.offset = (list == "B") and "B" or "W", 0
     frame:Show()
     local e = EM.Get(name)
     inputs.name:SetText(EM.PlayerKey(name) or "")
     inputs.price:SetText((fill and fill.price) or (e and e.p) or "")
     inputs.portal:SetText((fill and fill.portal) or (e and e.pp) or "")
-    inputs.note:SetText(e and e.t or "")
+    local note = e and e.t or ""
+    if state.quote and list == "B" and AutoNote(note) then note = state.quote.text end
+    inputs.note:SetText(note)
     frame.starCheck:SetChecked(e and e.st and true or false)
     frame.formMsg:SetText("")
     Refresh()
@@ -1128,6 +1201,10 @@ SlashCmdList.ETHICALMAGES = function(msg)
         EM.Toggle("WATER")
     elseif cmd == "portals" or cmd == "portal" or cmd == "ports" then
         EM.Toggle("PORT")
+    elseif cmd == "history" or cmd == "changes" or cmd == "log" then
+        EM.Toggle("LOG")
+    elseif cmd == "scores" or cmd == "top" or cmd == "leaderboard" then
+        EM.Toggle("TOP")
     elseif cmd == "settings" or cmd == "options" or cmd == "config" then
         EM.Toggle("SET")
     elseif cmd == "backups" or cmd == "backup" then

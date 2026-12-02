@@ -16,7 +16,7 @@ local MAX_AD = 255
 -- ---------------------------------------------------------------------------
 -- Words that name what is for sale. %f[%a] keeps "port" from matching "report" or "support".
 local WATER_WORDS = { "%f[%a]water%f[%A]", "%f[%a]waters%f[%A]", "%f[%a]food%f[%A]", "%f[%a]drinks?%f[%A]",
-    "%f[%w]h2o%f[%W]", "%f[%a]refreshments?%f[%A]" }
+    "%f[%w]h2o%f[%W]", "%f[%w]h20%f[%W]", "%f[%a]refreshments?%f[%A]" }   -- "h20" with a zero is common (1.3)
 local PORTAL_WORDS = { "%f[%a]portals?%f[%A]", "%f[%a]ports?%f[%A]", "%f[%a]porting%f[%A]" }
 -- An advert also needs a reason to think it is one: a price, or a word that sellers use. ("need", "open"
 -- and "available" were dropped in 1.2: too common in ordinary chat.)
@@ -30,9 +30,11 @@ local BUY_WORDS = { "%f[%a]wtb%f[%A]", "%f[%a]buying%f[%A]", "%f[%a]lf mage", "%
     "%f[%a]looking for a mage", "%f[%a]anyone selling" }
 -- Crafting adverts (enchanters above all) mention reagents and tips but aren't selling conjured water.
 -- A message with any of these is skipped (1.2).
-local CRAFT_WORDS = { "%f[%a]enchant", "%f[%a]ench%f[%A]", "chanter", "%f[%a]lfw%f[%A]", "%f[%a]mats%f[%A]",
+local CRAFT_WORDS = { "%f[%a]enchant", "%f[%a]ench%f[%A]", "chanter", "%f[%a]lfw%f[%A]",
     "%f[%a]elixirs?%f[%A]", "%f[%a]potions?%f[%A]", "%f[%a]flasks?%f[%A]", "%f[%a]recipe", "%f[%a]formula",
     "%f[%a]patterns?%f[%A]" }
+-- "mats" skips an advert only when it names no portals: portal sellers say "40s to cover mats" (1.3).
+local MATS_WORDS = { "%f[%a]mats%f[%A]" }
 -- Things named "water" that aren't conjured water: blanked out before reading.
 local NOT_CONJURED = { "essence of water", "elemental water", "globe of water", "water breathing", "water walking",
     "underwater", "breath of water", "water elementals?", "holy water" }
@@ -41,7 +43,7 @@ local UNIT_COPPER = { g = 10000, gold = 10000, s = 100, silver = 100, c = 1, cop
 
 -- A quick look before the real read (1.2.2): most chat lines name neither water nor portals, and one plain
 -- find per hint skips them before any pattern work. Every WATER_WORDS / PORTAL_WORDS match contains a hint.
-local HINTS = { "wat", "port", "food", "drink", "h2o", "refresh" }
+local HINTS = { "wat", "port", "food", "drink", "h2o", "h20", "refresh" }
 function EM.MaybeAdvert(lower)
     for _, h in ipairs(HINTS) do
         if lower:find(h, 1, true) then return true end
@@ -102,9 +104,12 @@ local function WaterLevel(s)
             end
         end
     end
-    for _, p in ipairs({ "%f[%a]level%s*(%d+)%s*%a*%s*waters?%f[%A]", "%f[%a]lvl%s*(%d+)%s*%a*%s*waters?%f[%A]",
-        "%f[%a]lv%s*(%d+)%s*%a*%s*waters?%f[%A]" }) do
-        for num in s:gmatch(p) do Take(tonumber(num)) end
+    -- "level 45 water", "lvl 50 h20", "lv 35 food": any number, so "lvl 50" (a level 50 mage's water) counts
+    -- as below 55 too (1.3: h2o, h20, food, drinks)
+    for _, pre in ipairs({ "level", "lvl", "lv" }) do
+        for _, word in ipairs({ "waters?", "h2o", "h20", "food", "drinks?" }) do
+            for num in s:gmatch("%f[%a]" .. pre .. "%s*(%d+)%s*%a*%s*" .. word .. "%f[%W]") do Take(tonumber(num)) end
+        end
     end
     for num in s:gmatch("%f[%a]rank%s*(%d+)%s*waters?%f[%A]") do
         Take(RANK_LEVEL[tonumber(num)] or nil)
@@ -122,6 +127,7 @@ function EM.ReadAdvert(text, strict)
     local s = text:lower()
     if not EM.MaybeAdvert(s) then return nil end
     if AnyOf(s, BUY_WORDS) or AnyOf(s, CRAFT_WORDS) then return nil end
+    if AnyOf(s, MATS_WORDS) and not AnyOf(s, PORTAL_WORDS) then return nil end
     for _, p in ipairs(NOT_CONJURED) do
         s = s:gsub(p, function(m) return (" "):rep(#m) end)   -- same length, so positions still line up
     end
@@ -261,6 +267,107 @@ function EM.AdOverLimit(kind, cp, q)
 end
 
 -- ---------------------------------------------------------------------------
+-- The going rate (1.3): every priced advert from a mage is kept as one number per mage per day (their last
+-- price that day; water as copper per 6 stacks), for 7 days, in EM.db.rates[day][kind][mage id]. Avoid
+-- mages count too: they're part of the market even though the tabs hide them.
+-- ---------------------------------------------------------------------------
+EM.RATE_DAYS = 7
+
+local function Rates()
+    if type(EM.db.rates) ~= "table" then EM.db.rates = {} end
+    return EM.db.rates
+end
+
+local function Day(ago) return date("%Y-%m-%d", time() - (ago or 0) * 86400) end
+
+--- Drop days older than EM.RATE_DAYS.
+function EM.PruneRates()
+    local keep = {}
+    for i = 0, EM.RATE_DAYS - 1 do keep[Day(i)] = true end
+    local r = Rates()
+    for day in pairs(r) do if not keep[day] then r[day] = nil end end
+end
+
+--- Keep one advertised price. q: waters a water price is for (nil = 6 stacks).
+function EM.RecordRate(kind, id, cp, q)
+    if type(cp) ~= "number" or not id then return end
+    local v = cp
+    if kind == "water" then v = math.floor(cp * EM.WATER_PER / ((q and q > 0) and q or EM.WATER_PER) + 0.5) end
+    local r, today = Rates(), Day()
+    if not r[today] then r[today] = {}; EM.PruneRates() end
+    r[today][kind] = r[today][kind] or {}
+    r[today][kind][id] = v
+end
+
+local function Median(list)
+    if #list == 0 then return nil end
+    table.sort(list)
+    local m = math.floor((#list + 1) / 2)
+    if #list % 2 == 1 then return list[m] end
+    return math.floor((list[m] + list[m + 1]) / 2 + 0.5)
+end
+
+--- The going rate for "water" or "portal": { today = median copper or nil, n = paid adverts today,
+--- free = free adverts today, week = median over EM.RATE_DAYS days or nil, wn = paid samples in them }.
+function EM.GoingRate(kind)
+    local out, today, week = { n = 0, free = 0, wn = 0 }, {}, {}
+    local r = Rates()
+    for i = 0, EM.RATE_DAYS - 1 do
+        local d = r[Day(i)] and r[Day(i)][kind]
+        if d then
+            for _, v in pairs(d) do
+                if v > 0 then
+                    week[#week + 1] = v
+                    if i == 0 then today[#today + 1] = v end
+                elseif i == 0 then
+                    out.free = out.free + 1
+                end
+            end
+        end
+    end
+    out.n, out.wn = #today, #week
+    out.today, out.week = Median(today), Median(week)
+    return out
+end
+
+-- Copper rounded to the silver (from 1s up), with coin icons.
+local function Coins(cp)
+    if cp >= 100 then cp = math.floor(cp / 100 + 0.5) * 100 end
+    return EM.PriceText(EM.PlainMoney(cp))
+end
+
+--- One line for the top of a Selling tab.
+function EM.GoingRateText(kind)
+    local g = EM.GoingRate(kind)
+    local unit = kind == "water" and " for 6 stacks" or " a portal"
+    local what = kind == "water" and "water" or "portal"
+    local s
+    if g.today then
+        s = "|cffffd100Going rate today:|r about " .. Coins(g.today) .. unit .. " (" .. g.n .. " mage" .. (g.n == 1 and "" or "s")
+        if g.free > 0 then s = s .. ", " .. g.free .. " more free" end
+        s = s .. ")."
+    else
+        s = "|cffffd100Going rate:|r no priced " .. what .. " adverts seen today yet" ..
+            (g.free > 0 and (" (" .. g.free .. " free)") or "") .. "."
+    end
+    if g.week and g.wn > g.n then s = s .. " Last " .. EM.RATE_DAYS .. " days: about " .. Coins(g.week) .. unit .. "." end
+    return s
+end
+
+--- An advert as a note for Avoid (1.3): where and when, then the advert itself, cut to fit a note.
+--- 'Trade, Dec 01 14:32: "WTS water 3g a stack"'
+function EM.AdvertNote(ad)
+    if type(ad) ~= "table" or type(ad.msg) ~= "string" or ad.msg == "" then return nil end
+    local head = (ad.chan or "Chat") .. ", " .. date("%b %d %H:%M", ad.at or time()) .. ': "'
+    local room = EM.MAX_NOTE - #head - 1
+    local msg = ad.msg
+    if #msg > room then
+        msg = msg:sub(1, room - 3):gsub("[\192-\255][\128-\191]*$", "") .. "..."   -- never cut a letter in half
+    end
+    return head .. msg .. '"'
+end
+
+-- ---------------------------------------------------------------------------
 -- Adverts seen: EM.db.ads[id] = { n, who, water = { at, cp, msg, chan, zone }, portal = { ... } }
 -- Kept in the saved file, so a /reload inside the 5 minutes keeps them. Stale ones are cleared on every new
 -- advert and at login, so they never pile up while the window stays shut.
@@ -304,6 +411,11 @@ function EM.AddAdvert(who, text, chan, mage)
     local key = EM.PlayerKey(who)
     if not key or key == EM.Me() then return false end
     local e = EM.Get(key)
+    if e or mage then   -- the going rate: every mage's price, Avoid too
+        local rid = EM.Id(e and e.n or key)
+        if ad.water then EM.RecordRate("water", rid, ad.wcp, ad.wq) end
+        if ad.portal then EM.RecordRate("portal", rid, ad.pcp) end
+    end
     if e and e.l ~= "W" then return false end          -- Avoid: never shown
     if not e and not mage then return false end         -- unlisted: only when we know it's a mage
     EM.PruneAdverts()
@@ -413,6 +525,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
     if event == "PLAYER_LOGIN" then
         for _, e in ipairs({ "CHAT_MSG_CHANNEL", "CHAT_MSG_YELL" }) do pcall(ev.RegisterEvent, ev, e) end
         pcall(EM.PruneAdverts)
+        pcall(EM.PruneRates)
         return
     end
     local text, author = ...

@@ -21,6 +21,8 @@ local function OnUnitTip(tooltip)
     tooltip:AddLine(EM.RichLabel(e, 14))
     if e.st and e.l == "W" then tooltip:AddLine(EM.StarText(14) .. " Gold star: a guild favourite", 1, 0.82, 0) end
     if e.t and e.t ~= "" then tooltip:AddLine('"' .. e.t .. '"', EM.C.grey[1], EM.C.grey[2], EM.C.grey[3], true) end
+    local tl = EM.TradeLine and EM.TradeLine(e.n)
+    if tl then tooltip:AddLine(tl, 1, 0.82, 0) end
     tooltip:Show()
 end
 

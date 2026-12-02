@@ -11,6 +11,10 @@
 --                                the changes this PC got after that time. Older versions ignore S and still
 --                                get (and send) whole lists, so every version keeps syncing with every other.
 --   B <tab> 1 <tab> D \n ...     1.2.2: an answer that holds only those recent changes
+--   H <tab> 1                    1.3, at login: "I have the addon", to GUILD
+--   I <tab> 1                    1.3, the answer to H, to that guildie (WHISPER): "so do I"
+--   T and U                      1.3: trade counts (Scores.lua). U goes with every sync answer; after an S it
+--                                is "U <tab> 1 <tab> D", only the counts that went up here since then.
 -- Anyone in the guild can change any name. The newest change wins everywhere (EM.Newer).
 local ADDON, EM = ...
 local LIB = EM.LIB
@@ -33,6 +37,8 @@ local function Send(text, dist, target, prio)
     if ok and sent then EM.sync.sent = EM.sync.sent + 1 end
     return ok and sent
 end
+
+EM.SendTrades = Send   -- Scores.lua
 
 function EM.Broadcast(e)
     Send("E\t1\t" .. EM.Serialize(e), "GUILD")
@@ -82,7 +88,14 @@ local function Answer(asker, rawAsker)
     local since = (s and GetTime() - s.at <= 60) and s.since or 0
     if not Send("C\t1\t" .. asker, "GUILD") then return end
     -- after the claim, so the asker has heard us on the guild channel (whispers are only taken from guildies)
-    C_Timer.After(2, function() Send(Dump(since), "WHISPER", rawAsker, "BULK") end)
+    C_Timer.After(2, function()
+        Send(Dump(since), "WHISPER", rawAsker, "BULK")
+        -- trade counts: only what changed since the asker's last sync when it said (older versions ignore U).
+        -- Sent even when empty, so the asker knows to pass on what it has that we lack.
+        local lines = EM.TradeLines(since)
+        local head = since > 0 and "U\t1\tD" or "U\t1"
+        Send(#lines > 0 and (head .. "\n" .. table.concat(lines, "\n")) or head, "WHISPER", rawAsker, "BULK")
+    end)
 end
 
 local function OnBulk(body, dist, sender)
@@ -123,6 +136,66 @@ local function OnBulk(body, dist, sender)
     end
 end
 
+-- ---------------------------------------------------------------------------
+-- Who in the guild has the addon (1.3): anyone we hear any message from. EM.Store().users[name] = server time
+-- last heard, kept 30 days. H at login gets an I back from guildies already online, so they count right away;
+-- older versions don't answer H, but they count as soon as they send anything (their Q at login).
+-- ---------------------------------------------------------------------------
+EM.USERS_DAYS = 30
+local heardThisSession = {}   -- [name] = true
+local answered = {}           -- [name] = GetTime() we last sent them an I
+
+local function Users()
+    local s = EM.Store()
+    if type(s.users) ~= "table" then s.users = {} end
+    return s.users
+end
+
+local function Heard(name)
+    Users()[name] = EM.Now()
+    if not heardThisSession[name] then
+        heardThisSession[name] = true
+        if EM.Refresh then EM.Refresh() end   -- the header count (only redraws when the window is open)
+    end
+end
+
+-- Online guildies by name, from the roster LibForever keeps; rebuilt only when the roster is replaced.
+local onlineOf, onlineFor
+local function OnlineSet()
+    local roster = LIB.roster
+    if type(roster) ~= "table" or not LIB.rosterReady then return nil end
+    if onlineFor ~= roster then
+        onlineOf, onlineFor = {}, roster
+        for full, r in pairs(roster) do
+            local key = EM.PlayerKey(full)
+            if key then onlineOf[key] = r.online and true or false end
+        end
+    end
+    return onlineOf
+end
+
+--- Guildies with the addon: how many (heard from in the last 30 days and still in the guild, you included),
+--- how many of them are online now, and the online names.
+function EM.AddonUsers()
+    local me, cut = EM.Me(), EM.Now() - EM.USERS_DAYS * 86400
+    local roster = OnlineSet()
+    local total, online, names = 0, 0, {}
+    local users = Users()
+    if me then users[me] = EM.Now() end
+    for name, at in pairs(users) do
+        if at < cut or (roster and next(roster) and roster[name] == nil) then
+            if at < cut then users[name] = nil end   -- long gone; left the guild ones may come back
+        else
+            total = total + 1
+            local on
+            if roster and roster[name] ~= nil then on = roster[name] else on = heardThisSession[name] or name == me end
+            if on then online = online + 1; names[#names + 1] = name end
+        end
+    end
+    table.sort(names)
+    return total, online, names
+end
+
 local function OnMessage(_, text, dist, rawSender)
     if type(text) ~= "string" or EM.Secret(text) then return end
     local sender = EM.PlayerKey(rawSender)
@@ -133,6 +206,7 @@ local function OnMessage(_, text, dist, rawSender)
     if not EM.GuildName() then return end
     local kind, ver = text:sub(1, 1), text:sub(3, 3)
     if ver ~= "1" then return end
+    Heard(sender)
     if kind == "E" and dist == "GUILD" then
         local e = EM.Parse(text:sub(5))
         if e then EM.Apply(e, sender) end
@@ -142,6 +216,12 @@ local function OnMessage(_, text, dist, rawSender)
         sinceOf[sender] = nil   -- a fresh question: its S (if any) follows
         local raw = rawSender
         pending[sender] = C_Timer.NewTimer(2 + math.random() * 8, function() Answer(sender, raw) end)
+    elseif kind == "H" and dist == "GUILD" then
+        -- answer once in a while per guildie, after a short random wait so a whole guild doesn't answer at once
+        if answered[sender] and GetTime() - answered[sender] < 600 then return end
+        answered[sender] = GetTime()
+        local raw = rawSender
+        C_Timer.After(1 + math.random() * 6, function() Send("I\t1", "WHISPER", raw) end)
     elseif kind == "S" and dist == "GUILD" then
         local since = tonumber(text:sub(5))
         if since and since > 0 and since <= EM.Now() + 300 then sinceOf[sender] = { since = math.floor(since), at = GetTime() } end
@@ -152,6 +232,22 @@ local function OnMessage(_, text, dist, rawSender)
             pending[asker] = nil
         end
         if asker then sinceOf[asker] = nil end
+    elseif kind == "T" and dist == "GUILD" then
+        -- one guildie's own count: who it's from is the sender, never a name in the message
+        local mage, count, cp, t = strsplit("\t", text:sub(5))
+        local a = EM.MergeTrades(mage, sender, count)
+        local b = cp and EM.MergeSpent(sender, cp, t)
+        if a or b then EM.Changed() end
+    elseif kind == "U" then
+        if dist == "WHISPER" and GetTime() - askedAt > 180 then return end
+        local body = text:sub(5)
+        local delta = body:sub(1, 2) == "D\n" or body == "D"
+        if delta then body = body:sub(3) end
+        local got = EM.OnTradeBulk(body)
+        if dist == "WHISPER" then
+            local push = EM.TradesMissing(got, delta and askSince or 0)
+            if #push > 0 then Send("U\t1\n" .. table.concat(push, "\n"), "GUILD", nil, "BULK") end
+        end
     elseif kind == "B" then
         -- a whispered dump only when we asked in the last few minutes
         if dist == "WHISPER" and GetTime() - askedAt > 180 then return end
@@ -175,6 +271,7 @@ function EM.InitSync()
             -- today's backup first, so it holds the lists as you left them, before the guild's changes arrive
             pcall(EM.DailyBackup)
             EM.Ask(false)
+            Send("H\t1", "GUILD")
             EM.Changed()
         elseif not IsInGuild() then
             if syncedGuild ~= false then pcall(EM.DailyBackup) end
@@ -190,6 +287,8 @@ function EM.InitSync()
         ev:SetScript("OnEvent", TryAsk)
         C_Timer.NewTicker(30, TryAsk)
     end)
+    -- the header's online count follows the roster
+    if LIB.Listen then LIB.Listen("ROSTER", function() if EM.Refresh then EM.Refresh() end end) end
     -- hourly, so a session that runs past midnight still gets the next day's backup
     C_Timer.NewTicker(3600, function() pcall(EM.DailyBackup) end)
 end

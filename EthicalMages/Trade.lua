@@ -2,6 +2,8 @@
 --   tag      a listed mage's list and prices above the trade window while you trade with them
 --   prompt   after a finished trade where a mage gave you conjured water, offer to save what you paid
 --            as their water price. A trade without water (a portal payment, a tip) brings no prompt.
+--   count    1.3: every finished trade with a mage where they gave water or you paid counts toward their
+--            trade high score (Scores.lua)
 local ADDON, EM = ...
 local Secret = EM.Secret
 
@@ -163,7 +165,9 @@ end
 local function Finished()
     local t = trade
     trade = nil
-    if not t or not t.isMage or not t.key or (t.water or 0) <= 0 then return end
+    if not t or not t.isMage or not t.key then return end
+    if (t.water or 0) > 0 or (t.money or 0) > 0 then pcall(EM.CountTrade, t.key, t.money, t.water) end
+    if (t.water or 0) <= 0 then return end
     if EM.db and EM.db.settings.tradePrompt == false then return end
     Offer(t)
 end

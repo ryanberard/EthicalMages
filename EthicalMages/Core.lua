@@ -29,6 +29,7 @@ EM.ICON = {
     W = "Interface\\Icons\\INV_Drink_18",                                -- Conjured Crystal Water
     B = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_8",              -- skull
     addon = "Interface\\Icons\\INV_Drink_18",
+    portal = "Interface\\Icons\\Spell_Arcane_PortalOrgrimmar",          -- Portal: Orgrimmar (1.3, Selling Portals tab)
 }
 
 --- "|T...|t" for an icon in a line of text.

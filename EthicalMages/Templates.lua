@@ -4,7 +4,7 @@
 local ADDON, EM = ...
 
 EM.TEMPLATES = {
-    { key = "hordepvp", name = "Horde PvP", from = "Posi Vibes", built = "2026-12-01",
+    { key = "hordepvp", name = "Horde PvP", from = "Posi Vibes", built = "2026-12-02",
       entries = {
         { "Charming Kitten", "W", "free", "" },
         { "Chronix Rips", "W", "1g", "" },
@@ -15,7 +15,9 @@ EM.TEMPLATES = {
         { "Hammor Baldmagix", "W", "1g", "" },
         { "Hilda Furacao", "W", "tip", "" },
         { "Homie Mogger", "W", "1g", "" },
+        { "Jeff Ghoulblum", "W", "", "tip" },
         { "Jimmy Jorks", "W", "1g for 120", "" },
+        { "Mal Ador", "W", "", "free" },
         { "Niske Tazdingo", "W", "1g", "" },
         { "No Weebs", "W", "tip", "tip" },
         { "Noble Zyn", "W", "tip", "" },
