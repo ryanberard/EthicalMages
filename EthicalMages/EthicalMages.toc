@@ -1,0 +1,28 @@
+## Interface: 16001
+## Title: Ethical Mages
+## Notes: Guild-shared lists of fair-price (Ethical) and Avoid water mages, plus who is selling water and portals in chat right now.
+## IconTexture: Interface\Icons\INV_Drink_18
+## Author: Ranguh
+## Version: 1.2.3
+## SavedVariables: EthicalMagesDB
+## AddonCompartmentFunc: EthicalMages_OnCompartmentClick
+## Category: Chat & Communication
+## X-Curse-Project-ID: 1842546
+
+Libs\LibStub\LibStub.lua
+Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
+Libs\AceComm-3.0\ChatThrottleLib.lua
+Libs\AceComm-3.0\AceComm-3.0.lua
+Libs\LibForever-1.0\LibForever-1.0.lua
+
+Core.lua
+Templates.lua
+Sync.lua
+Watch.lua
+Market.lua
+Online.lua
+Trade.lua
+UI.lua
+Settings.lua
+Minimap.lua
+Welcome.lua
