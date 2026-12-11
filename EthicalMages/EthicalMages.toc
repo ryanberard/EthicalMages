@@ -3,7 +3,7 @@
 ## Notes: Guild-shared lists of fair-price (Ethical) and Avoid water mages, plus who is selling water and portals in chat right now.
 ## IconTexture: Interface\Icons\INV_Drink_18
 ## Author: Ranguh
-## Version: 1.3.0
+## Version: 1.3.1
 ## SavedVariables: EthicalMagesDB
 ## AddonCompartmentFunc: EthicalMages_OnCompartmentClick
 ## Category: Chat & Communication
